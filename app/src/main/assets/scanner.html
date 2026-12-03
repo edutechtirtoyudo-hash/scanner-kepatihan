@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a2a66">
+<title>Scanner Absensi QR — SIMPEL SD Negeri 2 Kepatihan</title>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
+<script src="html5-qrcode.min.js"></script>
+<style>
+:root{--brand:#1349b0;--dark:#0a2a66;--line:#dbdfe6;--ink:#0f1b31;--muted:#5e6778}
+*{box-sizing:border-box}
+body{margin:0;font-family:'Plus Jakarta Sans',system-ui,sans-serif;background:#f3f4f7;color:var(--ink);min-height:100vh;-webkit-text-size-adjust:100%}
+header{background:var(--dark);color:#fff;padding:14px 18px;display:flex;justify-content:space-between;align-items:center;gap:10px;position:sticky;top:0;z-index:5}
+header b{font-size:16px;display:block;line-height:1.2}header small{opacity:.7;font-size:12px}
+main{max-width:520px;margin:0 auto;padding:16px}
+.card{background:#fff;border:1px solid var(--line);border-radius:16px;padding:16px;margin-bottom:14px;box-shadow:0 4px 18px rgba(15,27,49,.06)}
+label{display:block;font-size:13px;font-weight:700;margin:0 0 4px;color:#323d51}
+input{width:100%;padding:12px;border:1px solid var(--line);border-radius:10px;font:inherit;margin-bottom:10px}
+input:focus{outline:2px solid rgba(19,73,176,.35);border-color:var(--brand)}
+button{font:inherit;font-weight:700;border:1px solid var(--line);background:#fff;padding:11px 16px;border-radius:10px;cursor:pointer}
+button.p{background:var(--brand);border-color:var(--brand);color:#fff}
+button:disabled{opacity:.5}
+#reader{width:100%;border-radius:14px;overflow:hidden;background:#0a0a0a;min-height:260px}
+#reader video{border-radius:14px}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+#res{border-radius:16px;padding:18px;text-align:center;margin-bottom:14px;border:2px solid;display:none}
+#res.ok{display:block;background:#dcfce7;border-color:#86efac;color:#14532d}
+#res.dup{display:block;background:#fef3c7;border-color:#fcd34d;color:#78350f}
+#res.err{display:block;background:#fee2e2;border-color:#fca5a5;color:#7f1d1d}
+#res h2{margin:0 0 2px;font-size:22px}
+.log{display:flex;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px dashed var(--line);font-size:14px}
+.log:last-child{border:0}
+.badge{font-size:11px;font-weight:800;padding:2px 8px;border-radius:99px;background:#d5dff1;color:var(--brand)}
+.badge.w{background:#fef3c7;color:#92400e}.badge.g{background:#e8eaee;color:#515763}
+.muted{color:var(--muted);font-size:13px}
+.hide{display:none}
+</style>
+</head>
+<body>
+<header>
+  <div><b id="schName">Scanner Absensi QR</b><small>SIMPEL · SD Negeri 2 Kepatihan</small></div>
+  <button id="btnSet" style="background:transparent;color:#fff;border-color:rgba(255,255,255,.35)">Pengaturan</button>
+</header>
+<main>
+  <div class="card" id="setup">
+    <b style="font-size:16px">Pengaturan Scanner</b>
+    <p class="muted">Isi sekali saja. Disimpan di perangkat ini.</p>
+    <label for="gasUrl">URL Web App SIMPEL (Apps Script)</label>
+    <input id="gasUrl" placeholder="https://script.google.com/macros/s/…/exec" autocapitalize="none" spellcheck="false">
+    <label for="pin">PIN Scanner</label>
+    <input id="pin" inputmode="numeric" placeholder="6 digit — lihat di SIMPEL → Pengaturan" autocomplete="off">
+    <div class="row"><button class="p" id="btnSave">Simpan &amp; Uji Koneksi</button></div>
+    <div id="setMsg" class="muted" style="margin-top:8px"></div>
+  </div>
+
+  <div id="scanArea" class="hide">
+    <div id="res"></div>
+    <div class="card">
+      <div id="reader"></div>
+      <div class="row" style="margin-top:12px">
+        <button id="btnStart" class="p">Mulai Kamera</button>
+        <button id="btnStop" class="hide">Hentikan</button>
+        <button id="btnFlip" class="hide">Ganti Kamera</button>
+      </div>
+      <div id="camMsg" class="muted" style="margin-top:8px"></div>
+    </div>
+    <div class="card">
+      <label for="manual">Input manual / scanner barcode USB</label>
+      <div class="row"><input id="manual" inputmode="numeric" placeholder="Ketik NISN lalu Enter" style="flex:1;margin:0" autocomplete="off"><button id="btnManual" class="p">Kirim</button></div>
+    </div>
+    <div class="card"><b>Riwayat scan</b><div id="logs" class="muted" style="margin-top:6px">Belum ada scan.</div></div>
+  </div>
+</main>
+
+<script>
+/* Opsional: isi alamat Web App di sini agar perangkat tidak perlu mengetik. */
+var DEFAULT_GAS_URL = '';
+
+var K = { url: 'scanner_gas_url', pin: 'scanner_pin' };
+var $ = function (s) { return document.querySelector(s); };
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+function get(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }
+function set(k, v) { try { localStorage.setItem(k, v); } catch (e) { } }
+
+var qr = null, camIds = [], camIdx = 0, running = false, busy = false, last = { t: '', at: 0 }, logs = [];
+
+function beep(ok) {
+  try {
+    var C = window.AudioContext || window.webkitAudioContext, a = new C(), o = a.createOscillator(), g = a.createGain();
+    o.connect(g); g.connect(a.destination); o.frequency.value = ok ? 900 : 220; g.gain.value = 0.1; o.start(); o.stop(a.currentTime + (ok ? 0.12 : 0.35));
+  } catch (e) { }
+  if (navigator.vibrate) navigator.vibrate(ok ? 60 : [120, 60, 120]);
+}
+
+async function post(body) {
+  var url = $('#gasUrl').value.trim() || get(K.url) || DEFAULT_GAS_URL;
+  if (!url) throw new Error('URL Web App belum diisi.');
+  var r = await fetch(url, { method: 'POST', body: JSON.stringify(body), redirect: 'follow' });
+  var j = await r.json();
+  if (!j.ok) throw new Error(j.error || 'Terjadi kesalahan.');
+  return j.data;
+}
+
+function show(kind, html) { var r = $('#res'); r.className = kind; r.innerHTML = html; }
+
+async function sendScan(code) {
+  code = String(code || '').trim();
+  if (!code || busy) return;
+  var now = Date.now();
+  if (code === last.t && now - last.at < 4000) return;
+  last = { t: code, at: now };
+  busy = true;
+  try {
+    var d = await post({ action: 'scan', token: get(K.pin), nisn: code });
+    var s = d.siswa, t = (d.waktu || '').slice(0, 5);
+    if (d.duplicate) { show('dup', '<h2>' + esc(s.nama) + '</h2>Kelas ' + esc(s.kelas) + ' — sudah hadir pukul ' + esc(t)); beep(false); addLog(s, t, 'g', 'Sudah'); }
+    else { show('ok', '<h2>✓ ' + esc(s.nama) + '</h2>Kelas ' + esc(s.kelas) + ' · ' + esc(t) + (d.late ? ' · <b>Terlambat</b>' : '')); beep(true); addLog(s, t, d.late ? 'w' : '', d.late ? 'Terlambat' : 'Hadir'); }
+  } catch (e) {
+    show('err', '<h2>Gagal</h2>' + esc(e.message)); beep(false);
+  }
+  busy = false;
+}
+function addLog(s, t, cls, label) {
+  logs.unshift('<div class="log"><span><b>' + esc(s.nama) + '</b> · ' + esc(s.kelas) + '</span><span>' + esc(t) + ' <span class="badge ' + cls + '">' + label + '</span></span></div>');
+  $('#logs').innerHTML = logs.slice(0, 30).join('');
+}
+
+async function startCam() {
+  $('#camMsg').textContent = '';
+  try {
+    if (!qr) qr = new Html5Qrcode('reader');
+    if (!camIds.length) { var cams = await Html5Qrcode.getCameras(); camIds = cams.map(function (c) { return c.id; }); var back = cams.findIndex(function (c) { return /back|belakang|rear|environment/i.test(c.label); }); camIdx = back >= 0 ? back : 0; }
+    if (!camIds.length) throw new Error('Kamera tidak ditemukan.');
+    await qr.start(camIds[camIdx], { fps: 10, qrbox: function (w, h) { var m = Math.floor(Math.min(w, h) * 0.7); return { width: m, height: m }; } }, function (txt) { sendScan(txt); }, function () { });
+    running = true; $('#btnStart').classList.add('hide'); $('#btnStop').classList.remove('hide'); if (camIds.length > 1) $('#btnFlip').classList.remove('hide');
+  } catch (e) {
+    $('#camMsg').textContent = 'Kamera tidak dapat dibuka: ' + (e.message || e) + '. Pastikan izin kamera diberikan dan halaman dibuka lewat HTTPS.';
+  }
+}
+async function stopCam() { if (qr && running) { try { await qr.stop(); } catch (e) { } } running = false; $('#btnStart').classList.remove('hide'); $('#btnStop').classList.add('hide'); $('#btnFlip').classList.add('hide'); }
+
+function enterScan() { $('#setup').classList.add('hide'); $('#scanArea').classList.remove('hide'); }
+
+$('#btnSave').onclick = async function () {
+  var u = $('#gasUrl').value.trim(), p = $('#pin').value.trim(), m = $('#setMsg');
+  if (!/^https:\/\/script\.google(usercontent)?\.com\//.test(u)) { m.textContent = 'URL harus berupa alamat Web App Apps Script (https://script.google.com/macros/s/…/exec).'; return; }
+  if (!p) { m.textContent = 'PIN wajib diisi.'; return; }
+  m.textContent = 'Menguji koneksi…';
+  try {
+    var d = await post({ action: 'ping', token: p });
+    set(K.url, u); set(K.pin, p);
+    $('#schName').textContent = d.sekolah || 'Scanner Absensi QR';
+    m.textContent = 'Terhubung ke ' + (d.sekolah || 'SIMPEL') + '.';
+    enterScan();
+  } catch (e) { m.textContent = 'Gagal: ' + e.message; }
+};
+$('#btnSet').onclick = function () { stopCam(); $('#scanArea').classList.add('hide'); $('#setup').classList.remove('hide'); };
+$('#btnStart').onclick = startCam;
+$('#btnStop').onclick = stopCam;
+$('#btnFlip').onclick = async function () { await stopCam(); camIdx = (camIdx + 1) % camIds.length; startCam(); };
+function manual() { var i = $('#manual'); var v = i.value; i.value = ''; last = { t: '', at: 0 }; sendScan(v); i.focus(); }
+$('#btnManual').onclick = manual;
+$('#manual').onkeydown = function (e) { if (e.key === 'Enter') manual(); };
+
+(function init() {
+  $('#gasUrl').value = get(K.url) || DEFAULT_GAS_URL;
+  $('#pin').value = get(K.pin);
+  if (get(K.url) && get(K.pin)) {
+    enterScan();
+    post({ action: 'ping', token: get(K.pin) }).then(function (d) { $('#schName').textContent = d.sekolah || 'Scanner Absensi QR'; }).catch(function () { });
+  }
+})();
+</script>
+</body>
+</html>
